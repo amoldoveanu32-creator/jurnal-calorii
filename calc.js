@@ -1,5 +1,5 @@
 // Calcule pure, fără interfață.
-export const MEALS = ['Mic dejun', 'Prânz', 'Cină', 'Gustări'];
+export const MEALS = ['Masa 1', 'Masa 2', 'Masa 3', 'Masa 4', 'Masa 5'];
 export const ACTIVITY = [
   [1.2, 'Sedentar', 'birou, puțin mers'],
   [1.375, 'Ușor activ', 'sport 1-3 zile pe săptămână'],

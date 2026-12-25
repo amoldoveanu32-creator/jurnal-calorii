@@ -1,4 +1,4 @@
-# Jurnal de calorii
+# Shredz
 
 Aplicație web personală: scanare cod de bare, calorii, macronutrienți, istoric. Datele rămân pe dispozitiv.
 

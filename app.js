@@ -10,7 +10,7 @@ const fmt = (n, d = 0) => Number(n).toLocaleString('ro-RO', { maximumFractionDig
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const val = n => n === null || n === undefined ? '' : String(n).replace('.', ',');
 
-const S = { tab: 'day', date: C.dayKey(), q: '', limit: 30 };
+const S = { tab: 'day', date: C.dayKey(), q: '', limit: 30, open: new Set() }; // open: mesele desfășurate
 let foods = new Map(), entries = [], profile = null, targets = [];
 let act = {};          // acțiunile foii deschise
 let cam = null, token = 0; // token: ignoră răspunsurile sosite după închiderea foii
@@ -27,12 +27,19 @@ function dayName(key, long) {
   const today = C.dayKey();
   if (key === today) return 'Azi';
   if (key === C.shiftDay(today, -1)) return 'Ieri';
+  if (key === C.shiftDay(today, 1)) return 'Mâine';
   const o = { weekday: long ? 'long' : 'short', day: 'numeric', month: long ? 'long' : 'short' };
   if (key.slice(0, 4) !== today.slice(0, 4)) o.year = 'numeric';
   const s = C.toDate(key).toLocaleDateString('ro-RO', o);
   return s[0].toUpperCase() + s.slice(1);
 }
-const mealNow = () => { const h = new Date().getHours(); return h < 11 ? 0 : h < 16 ? 1 : h >= 18 && h < 22 ? 2 : 3; };
+// Masa propusă la scanare: cea la care ai adăugat ultima dată, iar azi, după 90 de minute, următoarea.
+function mealNow(date) {
+  const last = ofDay(date).pop();
+  if (!last) return 0;
+  const later = date === C.dayKey() && Date.now() - last.ts > 90 * 60000;
+  return Math.min(C.MEALS.length - 1, last.meal + (later ? 1 : 0));
+}
 
 let toastTimer;
 function toast(msg, label, fn) {
@@ -44,30 +51,35 @@ function toast(msg, label, fn) {
 }
 
 /* ---------- Ecrane ---------- */
-function stripes(list, target) {
-  const t = C.totals(list), base = Math.max(target?.kcal || 0, t.kcal, 1);
-  return `<div class="code${target && t.kcal > target.kcal ? ' over' : ''}" aria-hidden="true">${list.map(e =>
-    `<i style="width:${C.nutrition(e.per100, e.grams).kcal / base * 100}%"></i>`).join('')}</div>`;
+// Inel de progres: capătul rotund dispare la 0, iar peste țintă rămâne plin.
+function ring(size, stroke, part, color, label, inside = '') {
+  const r = (size - stroke) / 2, len = 2 * Math.PI * r, on = Math.min(1, Math.max(0, part)) * len, m = size / 2;
+  const circle = (c, extra = '') => `<circle cx="${m}" cy="${m}" r="${r}" fill="none" stroke="${c}" stroke-width="${stroke}" ${extra}/>`;
+  return `<svg class="ring" role="img" aria-label="${esc(label)}" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${circle('var(--track)')}${on > 0
+    ? circle(`var(--${color})`, `stroke-linecap="round" stroke-dasharray="${on} ${len}" transform="rotate(-90 ${m} ${m})"`) : ''}${inside}</svg>`;
 }
 function dayView() {
-  const list = ofDay(S.date), t = C.totals(list), g = C.targetFor(targets, S.date);
-  const left = g ? g.kcal - Math.round(t.kcal) : null;
-  const macro = (k, name, color) => `<div><span class="small dim">${name}</span><b>${fmt(t[k])}${g ? `<span class="small dim"> / ${fmt(g[k])} g</span>` : ' g'}</b>
-    <div class="bar"><i style="width:${g?.[k] ? Math.min(100, t[k] / g[k] * 100) : 0}%;background:var(--${color})"></i></div></div>`;
-  return `<div class="row datebar"><button data-act="prev" aria-label="Ziua anterioară">‹</button><h1>${esc(dayName(S.date, true))}</h1>
-      <button data-act="next" aria-label="Ziua următoare" ${S.date >= C.dayKey() ? 'disabled style="opacity:.25"' : ''}>›</button></div>
-    <section class="summary">
-      ${g ? `<div class="left${left < 0 ? ' bad' : ''}">${fmt(Math.abs(left))}</div><p class="dim">${left < 0 ? 'kcal peste țintă' : 'kcal rămase'} · ${fmt(t.kcal)} din ${fmt(g.kcal)} mâncate</p>`
-      : `<div class="left">${fmt(t.kcal)}</div><p class="dim">kcal mâncate · <button class="link" data-tab="profile">Completează profilul pentru o țintă</button></p>`}
-      ${stripes(list, g)}
-      <div class="macros">${macro('p', 'Proteine', 'p')}${macro('c', 'Carbohidrați', 'c')}${macro('f', 'Grăsimi', 'f')}</div>
-    </section>
-    ${C.MEALS.map((name, i) => {
-      const m = list.filter(e => e.meal === i);
-      return `<section class="meal"><div class="row"><h2>${name}${m.length ? ` <span class="dim small">${fmt(C.totals(m).kcal)} kcal</span>` : ''}</h2>
-        <button class="link" data-act="add" data-meal="${i}" aria-label="Adaugă la ${name}">Adaugă</button></div>${m.map(entryRow).join('')}</section>`;
+  const today = C.dayKey(), list = ofDay(S.date), t = C.totals(list), g = C.targetFor(targets, S.date), future = S.date > today;
+  const kcal = Math.round(t.kcal), left = g ? g.kcal - kcal : null, over = left < 0, done = future ? 'planificate' : 'mâncate';
+  const name = dayName(S.date, true), near = [today, C.shiftDay(today, -1), C.shiftDay(today, 1)].includes(S.date);
+  const full = C.toDate(S.date).toLocaleDateString('ro-RO', { weekday: 'long', day: 'numeric', month: 'long' });
+  const macro = (k, label, color) => `<div>${ring(76, 8, g?.[k] ? t[k] / g[k] : 0, color, `${label}: ${fmt(t[k])}${g ? ` din ${fmt(g[k])}` : ''} grame`,
+    `<text x="38" y="45" text-anchor="middle">${fmt(t[k])}</text>`)}<b>${label}</b><span class="small dim">${g ? `din ${fmt(g[k])} g` : 'grame'}</span></div>`;
+  return `<div class="datebar"><button data-act="prev" aria-label="Ziua anterioară">${CHEV('M15 5l-7 7 7 7')}</button>
+      <div><h1>${esc(name)}</h1>${near ? `<span class="small dim">${esc(full)}</span>` : ''}${S.date !== today ? `<button class="link small" data-act="today">Înapoi la azi</button>` : ''}</div>
+      <button data-act="next" aria-label="Ziua următoare">${CHEV('M9 5l7 7-7 7')}</button></div>
+    <section class="summary"><div class="main">${ring(236, 24, g ? t.kcal / g.kcal : 0, over ? 'bad' : 'go', g ? `${kcal} din ${g.kcal} kcal ${done}` : `${kcal} kcal ${done}`)}
+      <div><span class="left${over ? ' bad' : ''}">${fmt(g ? Math.abs(left) : kcal)}</span><span>${g ? (over ? 'kcal peste țintă' : 'kcal rămase') : `kcal ${done}`}</span></div></div>
+      <p class="dim small">${g ? `${fmt(kcal)} din ${fmt(g.kcal)} kcal ${done}` : '<button class="link" data-tab="profile">Completează profilul pentru o țintă</button>'}</p>
+      <div class="macros">${macro('p', 'Proteine', 'p')}${macro('c', 'Carbo.', 'c')}${macro('f', 'Grăsimi', 'f')}</div></section>
+    ${C.MEALS.map((meal, i) => {
+      const m = list.filter(e => e.meal === i), open = m.length > 0 && S.open.has(i);
+      return `<section class="meal"><div class="row"><button class="mhead" ${m.length ? `data-act="toggle" aria-expanded="${open}"` : 'data-act="add"'} data-meal="${i}">
+        <span><b>${meal}</b><small>${m.length ? m.map(e => esc(e.name)).join(', ') : 'Adaugă'}</small></span>${m.length ? `<b>${fmt(C.totals(m).kcal)}</b>` : ''}</button>
+        <button class="plus" data-act="dots" data-meal="${i}" aria-label="Opțiuni pentru ${meal}">${CHEV('M12 5.5v.01M12 12v.01M12 18.5v.01')}</button>        <button class="plus" data-act="add" data-meal="${i}" aria-label="Adaugă la ${meal}">${CHEV('M12 5v14M5 12h14')}</button></div>${open ? m.map(entryRow).join('') : ''}</section>`;
     }).join('')}`;
 }
+const CHEV = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 const QUICK = 'Adăugare rapidă';
 const amount = e => e.quick ? '' : fmt(e.grams, 1) + ' g';
 function entryRow(e) {
@@ -76,6 +88,11 @@ function entryRow(e) {
 }
 const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+function dayRow(d) {
+    const t = C.totals(entries.filter(e => e.date === d)), g = C.targetFor(targets, d), over = g && t.kcal > g.kcal;
+    return `<button class="item" data-act="goto" data-date="${d}"><span style="flex:1">${esc(dayName(d))}<small>P ${fmt(t.p)} · C ${fmt(t.c)} · G ${fmt(t.f)} g</small>
+      ${g ? `<div class="bar"><i style="width:${Math.min(100, t.kcal / g.kcal * 100)}%;background:var(--${over ? 'bad' : 'go'})"></i></div>` : ''}</span><b>${fmt(t.kcal)} kcal</b></button>`;
+}
 function historyBody() {
   const q = plain(S.q.trim());
   if (q) {
@@ -84,16 +101,14 @@ function historyBody() {
     return `<p class="dim small">${hits.length === 1 ? 'O înregistrare' : fmt(hits.length) + ' înregistrări'}${hits.length > 100 ? ', cele mai noi 100' : ''}</p><div class="panel list">${hits.slice(0, 100).map(e =>
       `<button class="item" data-act="goto" data-date="${e.date}"><span>${esc(e.name)}<small>${esc(dayName(e.date))} · ${C.MEALS[e.meal]}${e.quick ? '' : ' · ' + amount(e)}</small></span><b>${fmt(C.nutrition(e.per100, e.grams).kcal)}</b></button>`).join('')}</div>`;
   }
-  const days = [...new Set(entries.map(e => e.date))].sort().reverse();
-  if (!days.length) return `<p class="dim">Zilele apar aici după ce adaugi primul aliment.</p>`;
+  const all = [...new Set(entries.map(e => e.date))].sort(), today = C.dayKey();
+  const plan = all.filter(d => d > today), days = all.filter(d => d <= today).reverse();
+  if (!all.length) return `<p class="dim">Zilele apar aici după ce adaugi primul aliment.</p>`;
   const from = C.shiftDay(C.dayKey(), -7), week = days.filter(d => d >= from && d < C.dayKey());
   const avg = week.length ? C.totals(entries.filter(e => week.includes(e.date))) : null;
   return `${avg ? `<div class="panel"><p class="dim small">Media zilelor înregistrate din ultimele 7 (fără azi)</p><p><b>${fmt(avg.kcal / week.length)} kcal</b> · P ${fmt(avg.p / week.length)} · C ${fmt(avg.c / week.length)} · G ${fmt(avg.f / week.length)} g</p></div>` : ''}
-    <div class="panel list">${days.slice(0, S.limit).map(d => {
-      const t = C.totals(entries.filter(e => e.date === d)), g = C.targetFor(targets, d), over = g && t.kcal > g.kcal;
-      return `<button class="item" data-act="goto" data-date="${d}"><span style="flex:1">${esc(dayName(d))}<small>P ${fmt(t.p)} · C ${fmt(t.c)} · G ${fmt(t.f)} g</small>
-        ${g ? `<div class="bar"><i style="width:${Math.min(100, t.kcal / g.kcal * 100)}%;background:var(--${over ? 'bad' : 'go'})"></i></div>` : ''}</span><b>${fmt(t.kcal)} kcal</b></button>`;
-    }).join('')}</div>${days.length > S.limit ? '<button class="btn alt" data-act="more">Arată zile mai vechi</button>' : ''}`;
+    ${plan.length ? `<h2>Planificate</h2><div class="panel list">${plan.map(dayRow).join('')}</div><h2>Până azi</h2>` : ''}
+    ${days.length ? `<div class="panel list">${days.slice(0, S.limit).map(dayRow).join('')}</div>` : '<p class="dim">Încă nimic.</p>'}${days.length > S.limit ? '<button class="btn alt" data-act="more">Arată zile mai vechi</button>' : ''}`;
 }
 const historyView = () => `<div class="stack"><h1>Istoric</h1><input type="search" id="hq" placeholder="Caută ce ai mâncat" aria-label="Caută în istoric" value="${esc(S.q)}"><div id="hist" class="stack">${historyBody()}</div></div>`;
 
@@ -170,7 +185,7 @@ const closeSheet = () => { sheet.close(); clean(); };
 sheet.addEventListener('close', () => { if (!sheet.open) clean(); }); // evenimentul vine târziu; foaia poate fi deja redeschisă
 sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
 const head = t => `<div class="row"><h2>${esc(t)}</h2><button class="link" data-act="close">Închide</button></div>`;
-const ctx = meal => ({ date: S.tab === 'day' ? S.date : C.dayKey(), meal: meal ?? mealNow() });
+const ctx = meal => { const date = S.tab === 'day' ? S.date : C.dayKey(); return { date, meal: meal ?? mealNow(date) }; };
 
 function foodRow(f) {
   return `<button class="item" data-act="pick" data-id="${esc(f.id)}"><span>${esc(f.name)}<small>${f.brand ? esc(f.brand) + ' · ' : ''}la 100 g: P ${fmt(f.per100.p, 1)} C ${fmt(f.per100.c, 1)} G ${fmt(f.per100.f, 1)}</small></span><b>${fmt(f.per100.kcal)}</b></button>`;
@@ -322,6 +337,69 @@ function portionSheet(f, c, entry) {
   };
 }
 
+/* Copierea unei mese în altă zi sau la altă masă */
+const mealOf = (date, meal) => ofDay(date).filter(e => e.meal === meal);
+function mealMenu(b) {
+  const meal = Number(b.dataset.meal), here = { date: S.date, meal }, full = mealOf(here.date, meal).length > 0;
+  openSheet(`${head(`${C.MEALS[meal]} · ${dayName(S.date)}`)}${full ? '<button class="btn" data-act="copy">Copiază la…</button>' : ''}<button class="btn${full ? ' alt' : ''}" data-act="from">Copiază de la…</button><button class="btn alt" data-act="more1">Adaugă un aliment</button>`,
+    { copy: () => copySheet(here), from: () => copyFromSheet(here), more1: () => addSheet(here) });
+}
+// Pune copii independente ale alimentelor la ziua și masa cerute, cu anulare.
+async function copyTo(list, to) {
+  const now = Date.now(), made = list.map((e, i) => ({ ...e, ...to, per100: { ...e.per100 }, id: uid(), ts: now + i }));
+  try { await db.putAll('entries', made); } catch { toast('Nu am putut copia.'); return false; }
+  entries = entries.concat(made); closeSheet(); render();
+  toast(`Copiat: ${dayName(to.date).toLowerCase()}, ${C.MEALS[to.meal].toLowerCase()}.`, 'Anulează', async () => {
+    const ids = new Set(made.map(e => e.id));
+    await db.delAll('entries', [...ids]); entries = entries.filter(e => !ids.has(e.id)); render();
+  });
+  return true;
+}
+const dayChips = days => `<div class="chips">${days.map(d => `<button type="button" data-act="day" data-d="${d}">${esc(dayName(d))}</button>`).join('')}</div>`;
+function copySheet(from) {
+  const list = mealOf(from.date, from.meal), today = C.dayKey(), tomorrow = C.shiftDay(today, 1);
+  openSheet(`${head(`Copiază ${C.MEALS[from.meal].toLowerCase()} la…`)}<p class="dim small">${list.map(e => esc(e.name)).join(', ')} · ${fmt(C.totals(list).kcal)} kcal</p>
+    <form id="kf" class="stack" novalidate><label>Ziua<input type="date" name="date" value="${from.date === today ? tomorrow : today}"></label>
+    ${dayChips([C.shiftDay(today, -1), today, tomorrow])}
+    <label>Masa<select name="meal">${opts(C.MEALS.map((m, i) => [i, m]), from.meal)}</select></label>
+    <p id="ki" class="dim small" aria-live="polite"></p><button class="btn" id="ko">Copiază</button></form>`, { day: b => { form.date.value = b.dataset.d; show(); } });
+  const form = $('#kf').elements;
+  const show = () => {
+    const date = form.date.value, meal = Number(form.meal.value), same = date === from.date && meal === from.meal;
+    const there = date ? mealOf(date, meal).length : 0;
+    $('#ki').textContent = !date ? 'Alege o zi.' : same ? 'E chiar masa pe care o copiezi. Alege altă zi sau altă masă.'
+      : there ? `Acolo ${there === 1 ? 'e deja un aliment' : `sunt deja ${there} alimente`}. Cele copiate se adaugă lângă.` : `Se copiază la ${dayName(date, true).toLowerCase()}, ${C.MEALS[meal].toLowerCase()}.`;
+    $('#ko').disabled = !date || same;
+    return !date || same ? null : { date, meal };
+  };
+  $('#kf').oninput = show; show();
+  let busy = false;
+  $('#kf').onsubmit = async ev => {
+    ev.preventDefault();
+    const to = show(); if (!to || busy) return;
+    busy = true; busy = await copyTo(list, to);
+  };
+}
+// Invers: aduce în masa deschisă o masă din altă zi. Pornește de la cea mai apropiată zi anterioară cu mâncare.
+function copyFromSheet(to) {
+  const other = [...new Set(entries.map(e => e.date))].filter(d => d !== to.date).sort().reverse();
+  const recent = other.filter(d => d < to.date).slice(0, 3);
+  let busy = false;
+  openSheet(`${head(`Copiază în ${C.MEALS[to.meal].toLowerCase()} de la…`)}<label>Ziua<input type="date" id="cd" value="${recent[0] || other[0] || C.shiftDay(to.date, -1)}"></label>
+    ${recent.length ? dayChips(recent) : ''}<div id="cl" aria-live="polite"></div>`, {
+    day: b => { $('#cd').value = b.dataset.d; show(); },
+    take: async b => { if (busy) return; busy = true; busy = await copyTo(mealOf($('#cd').value, Number(b.dataset.meal)), to); },
+  });
+  const show = () => {
+    const date = $('#cd').value;
+    const rows = C.MEALS.map((name, i) => [name, i, date && !(date === to.date && i === to.meal) ? mealOf(date, i) : []]).filter(r => r[2].length);
+    $('#cl').innerHTML = rows.length ? `<p class="dim small">Apasă pe masa pe care vrei să o copiezi.</p><div class="list">${rows.map(([name, i, list]) =>
+      `<button class="item" data-act="take" data-meal="${i}"><span><b>${name}</b><small>${list.map(e => esc(e.name)).join(', ')}</small></span><b>${fmt(C.totals(list).kcal)}</b></button>`).join('')}</div>`
+      : `<p class="dim">${date ? 'Nu e nicio masă de copiat în ziua asta. Alege altă zi.' : 'Alege o zi.'}</p>`;
+  };
+  $('#cd').oninput = show; show();
+}
+
 async function removeEntry(entry) {
   try { await db.del('entries', entry.id); } catch { return toast('Nu am putut șterge.'); }
   entries = entries.filter(e => e.id !== entry.id); closeSheet(); render();
@@ -336,7 +414,7 @@ function quickSheet(c, entry) {
       <label>Proteine (g)<input name="p" inputmode="decimal" autocomplete="off" value="${val(x.p)}"></label></div>
     <div aria-live="polite"><p class="big" id="qk"></p><p id="qe" class="bad small"></p></div>
     <label>Masă<select name="meal">${opts(C.MEALS.map((m, i) => [i, m]), c.meal)}</select></label>
-    <label>Nume (opțional)<input name="name" maxlength="80" autocomplete="off" placeholder="de exemplu: prânz la restaurant" value="${esc(name)}"></label>
+    <label>Nume (opțional)<input name="name" maxlength="80" autocomplete="off" placeholder="de exemplu: restaurant" value="${esc(name)}"></label>
     <button class="btn" id="qo">${entry ? 'Salvează' : 'Adaugă în jurnal'}${!entry && c.date !== C.dayKey() ? ' · ' + esc(dayName(c.date)) : ''}</button></form>
     ${entry ? '<button class="link bad" data-act="remove">Șterge din jurnal</button>' : ''}`, { remove: () => removeEntry(entry) });
   const form = $('#qf').elements;
@@ -367,7 +445,10 @@ function quickSheet(c, entry) {
 /* ---------- Evenimente ---------- */
 const base = {
   prev: () => { S.date = C.shiftDay(S.date, -1); render(); },
-  next: () => { if (S.date < C.dayKey()) { S.date = C.shiftDay(S.date, 1); render(); } },
+  next: () => { S.date = C.shiftDay(S.date, 1); render(); }, // și în viitor, pentru mese planificate
+  today: () => { S.date = C.dayKey(); render(); },
+  dots: b => mealMenu(b),
+  toggle: b => { const i = Number(b.dataset.meal); S.open.has(i) ? S.open.delete(i) : S.open.add(i); render(); view.querySelector(`.mhead[data-meal="${i}"]`)?.focus(); },
   goto: b => { S.tab = 'day'; S.date = b.dataset.date; render(); scrollTo(0, 0); },
   more: () => { S.limit += 30; render(); },
   advice: b => { const f = $('#pf').elements; f.gp.value = b.dataset.p; f.gc.value = b.dataset.c; f.gf.value = b.dataset.f; showCalc(); },
@@ -377,7 +458,7 @@ const base = {
   close: closeSheet,
   export: async () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(await db.dump())], { type: 'application/json' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: `jurnal-${C.dayKey()}.json` });
+    const a = Object.assign(document.createElement('a'), { href: url, download: `shredz-${C.dayKey()}.json` });
     a.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
   },
 };
