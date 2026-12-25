@@ -66,7 +66,7 @@ function dayView() {
   const macro = (k, label, color) => `<div>${ring(76, 8, g?.[k] ? t[k] / g[k] : 0, color, `${label}: ${fmt(t[k])}${g ? ` din ${fmt(g[k])}` : ''} grame`,
     `<text x="38" y="45" text-anchor="middle">${fmt(t[k])}</text>`)}<b>${label}</b><span class="small dim">${g ? `din ${fmt(g[k])} g` : 'grame'}</span></div>`;
   return `<div class="datebar"><button data-act="prev" aria-label="Ziua anterioară">${CHEV('M15 5l-7 7 7 7')}</button>
-      <div><h1>${esc(name)}</h1>${near ? `<span class="small dim">${esc(full)}</span>` : ''}${S.date !== today ? `<button class="link small" data-act="today">Înapoi la azi</button>` : ''}</div>
+      <div><h1><button class="pickdate" data-act="calendar" aria-haspopup="dialog" title="Deschide calendarul"><span>${esc(name)} ${CHEV('M6 9l6 6 6-6')}</span>${near ? `<span class="small dim">${esc(full)}</span>` : ''}</button></h1>${S.date !== today ? `<button class="link small" data-act="today">Înapoi la azi</button>` : ''}</div>
       <button data-act="next" aria-label="Ziua următoare">${CHEV('M9 5l7 7-7 7')}</button></div>
     <section class="summary"><div class="main">${ring(236, 24, g ? t.kcal / g.kcal : 0, over ? 'bad' : 'go', g ? `${kcal} din ${g.kcal} kcal ${done}` : `${kcal} kcal ${done}`)}
       <div><span class="left${over ? ' bad' : ''}">${fmt(g ? Math.abs(left) : kcal)}</span><span>${g ? (over ? 'kcal peste țintă' : 'kcal rămase') : `kcal ${done}`}</span></div></div>
@@ -376,6 +376,30 @@ function portionSheet(f, c, entry) {
   };
 }
 
+// Calendar pe luni; punctul marchează zilele cu mâncare înregistrată sau planificată.
+function calendarSheet() {
+  const today = C.dayKey(), full = new Set(entries.map(e => e.date));
+  let month = S.date.slice(0, 7) + '-01';
+  const step = n => { const d = C.toDate(month); d.setDate(1); d.setMonth(d.getMonth() + n); month = C.dayKey(d); draw(); };
+  openSheet(`${head('Alege ziua')}<div id="cal"></div><button class="btn alt" data-act="pickday" data-d="${today}">Azi</button>`, {
+    before: () => step(-1), after: () => step(1),
+    pickday: b => { S.date = b.dataset.d; closeSheet(); render(); scrollTo(0, 0); },
+  });
+  const draw = () => {
+    const first = C.toDate(month), blanks = (first.getDay() + 6) % 7, days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const cells = Array.from({ length: days }, (_, i) => {
+      const d = month.slice(0, 8) + String(i + 1).padStart(2, '0'), has = full.has(d);
+      const label = C.toDate(d).toLocaleDateString('ro-RO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      return `<button class="${[d === S.date && 'on', d === today && 'now', has && 'has'].filter(Boolean).join(' ')}" data-act="pickday" data-d="${d}" aria-label="${label}${has ? ', cu mâncare' : ''}" ${d === S.date ? 'aria-current="date"' : ''}>${i + 1}</button>`;
+    }).join('');
+    const focus = document.activeElement?.dataset?.act;
+    $('#cal').innerHTML = `<div class="datebar"><button data-act="before" aria-label="Luna anterioară">${CHEV('M15 5l-7 7 7 7')}</button><div aria-live="polite"><b>${first.toLocaleDateString('ro-RO', { month: 'long', year: 'numeric' })}</b></div><button data-act="after" aria-label="Luna următoare">${CHEV('M9 5l7 7-7 7')}</button></div>
+      <div class="cal">${['L', 'Ma', 'Mi', 'J', 'V', 'S', 'D'].map(x => `<span aria-hidden="true">${x}</span>`).join('')}${'<i></i>'.repeat(blanks)}${cells}</div>`;
+    if (focus === 'before' || focus === 'after') $(`#cal [data-act=${focus}]`).focus();
+  };
+  draw();
+}
+
 /* Copierea unei mese în altă zi sau la altă masă */
 const mealOf = (date, meal) => ofDay(date).filter(e => e.meal === meal);
 function mealMenu(b) {
@@ -486,6 +510,7 @@ const base = {
   prev: () => { S.date = C.shiftDay(S.date, -1); render(); },
   next: () => { S.date = C.shiftDay(S.date, 1); render(); }, // și în viitor, pentru mese planificate
   today: () => { S.date = C.dayKey(); render(); },
+  calendar: () => calendarSheet(),
   dots: b => mealMenu(b),
   toggle: b => { const i = Number(b.dataset.meal); S.open.has(i) ? S.open.delete(i) : S.open.add(i); render(); view.querySelector(`.mhead[data-meal="${i}"]`)?.focus(); },
   goto: b => { S.tab = 'day'; S.date = b.dataset.date; render(); scrollTo(0, 0); },

@@ -61,3 +61,9 @@ dialog::backdrop{background:#0d0711b8}
 .file{position:relative;display:grid;place-items:center;min-height:48px}.file input{position:absolute;inset:0;opacity:0;min-height:0;height:100%;cursor:pointer}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(94px + env(safe-area-inset-bottom));background:var(--ink);color:var(--bg);border-radius:18px;padding:4px 18px;display:none;align-items:center;gap:10px;min-height:46px;width:max-content;max-width:92vw;z-index:5;font-weight:700}
 #toast.on{display:flex}#toast button{font-weight:800;text-decoration:underline}
+.pickdate{font-weight:800;line-height:1.2;padding:4px 10px}.pickdate span{display:block}.pickdate .small{font-weight:500;line-height:1.5}.datebar .pickdate svg{width:20px;vertical-align:-3px;color:var(--go)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal span{color:var(--dim);font-size:.85rem;font-weight:700;padding:6px 0}
+.cal button{position:relative;padding:0;min-height:44px;border-radius:14px;font-weight:600}
+.cal .now{border:2px solid var(--line)}.cal .on{background:var(--go);color:var(--on-go);font-weight:800}
+.cal .has::after{content:"";position:absolute;left:50%;bottom:5px;width:6px;height:6px;margin-left:-3px;border-radius:3px;background:currentColor}
