@@ -25,16 +25,24 @@ export function ageOn(birth, today) {
   return Y - y - (M < m || (M === m && D < d) ? 1 : 0);
 }
 
+export const SPLIT = { p: 30, c: 40, f: 30 }; // procente folosite doar la recomandarea automată
+export const kcalOf = g => Math.round(4 * g.p + 4 * g.c + 9 * g.f);
+
+// Două moduri: 'grams' (tu dai gramele, caloriile rezultă) și 'auto' (din datele corporale).
 export function computeTarget(p, today = dayKey()) {
   const age = ageOn(p.birth, today);
   const bmr = 10 * p.weight + 6.25 * p.height - 5 * age + (p.sex === 'm' ? 5 : -161);
   const tdee = bmr * p.activity;
   const rate = age < 18 ? 0 : p.rate; // fără deficit sau surplus automat pentru minori
-  const kcal = Math.round(p.manualKcal || tdee + rate * 7700 / 7);
+  const split = p.split || SPLIT;
+  const manual = p.mode === 'grams' ? null : p.manualKcal;
+  const base = Math.round(manual || tdee + rate * 7700 / 7);
+  const advice = { kcal: base, p: Math.round(base * split.p / 400), c: Math.round(base * split.c / 400), f: Math.round(base * split.f / 900) };
+  const t = p.mode === 'grams' ? { ...p.grams, kcal: kcalOf(p.grams) } : advice;
   return {
-    age, bmr: Math.round(bmr), tdee: Math.round(tdee), kcal,
-    p: Math.round(kcal * p.split.p / 400), c: Math.round(kcal * p.split.c / 400), f: Math.round(kcal * p.split.f / 900),
-    low: kcal < (p.sex === 'm' ? 1500 : 1200),
+    ...t, advice, age, bmr: Math.round(bmr), tdee: Math.round(tdee),
+    weekly: (t.kcal - tdee) * 7 / 7700, // kg pe săptămână, estimat
+    low: t.kcal < (p.sex === 'm' ? 1500 : 1200),
   };
 }
 

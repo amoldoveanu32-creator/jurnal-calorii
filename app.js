@@ -97,7 +97,9 @@ const historyView = () => `<div class="stack"><h1>Istoric</h1><input type="searc
 
 const opts = (list, cur) => list.map(([v, l, x]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}${x ? ` (${x})` : ''}</option>`).join('');
 function profileView() {
-  const p = profile || { sex: '', birth: '', height: null, weight: null, activity: 1.375, rate: 0, split: { p: 30, c: 40, f: 30 }, manualKcal: null };
+  const p = profile || { sex: '', birth: '', height: null, weight: null, activity: 1.375, rate: 0, manualKcal: null };
+  // Profilurile vechi aveau procente: pornim de la aceleași ținte, transformate în grame.
+  const g = p.grams || (profile ? C.computeTarget({ ...p, mode: 'auto' }) : { p: null, c: null, f: null });
   return `<div class="stack"><h1>Profil</h1><form id="pf" class="panel stack" novalidate>
     <div class="two"><label>Sex<select name="sex">${opts([['', 'Alege'], ['m', 'Bărbat'], ['f', 'Femeie']], p.sex)}</select></label>
       <label>Data nașterii<input type="date" name="birth" value="${esc(p.birth)}" max="${C.dayKey()}"></label></div>
@@ -105,36 +107,46 @@ function profileView() {
       <label>Greutate (kg)<input name="weight" inputmode="decimal" value="${val(p.weight)}"></label></div>
     <label>Activitate<select name="activity">${opts(C.ACTIVITY, p.activity)}</select></label>
     <label>Obiectiv<select name="rate">${opts(C.RATES, p.rate)}</select></label>
-    <div class="three"><label>Proteine %<input name="sp" inputmode="numeric" value="${val(p.split.p)}"></label>
-      <label>Carbo. %<input name="sc" inputmode="numeric" value="${val(p.split.c)}"></label>
-      <label>Grăsimi %<input name="sf" inputmode="numeric" value="${val(p.split.f)}"></label></div>
-    <label>Țintă proprie în kcal (opțional)<input name="manual" inputmode="numeric" placeholder="calculată automat" value="${val(p.manualKcal)}"></label>
-    <div id="calc" aria-live="polite"></div>
+    <label>Ținta zilnică<select name="mode">${opts([['grams', 'Aleg eu gramele de macronutrienți'], ['auto', 'Calculată din datele mele']], p.mode || 'grams')}</select></label>
+    <div class="three" id="gbox"><label>Proteine (g)<input name="gp" inputmode="decimal" autocomplete="off" value="${val(g.p)}"></label>
+      <label>Carbo. (g)<input name="gc" inputmode="decimal" autocomplete="off" value="${val(g.c)}"></label>
+      <label>Grăsimi (g)<input name="gf" inputmode="decimal" autocomplete="off" value="${val(g.f)}"></label></div>
+    <label id="mbox">Altă țintă de calorii (opțional)<input name="manual" inputmode="numeric" placeholder="calculată automat" value="${val(p.manualKcal)}"></label>
+    <div id="calc" class="stack" aria-live="polite"></div>
     <button class="btn">Salvează profilul</button></form>
     <section class="panel stack"><h2>Copie de siguranță</h2><p class="small dim">Jurnalul există doar pe acest dispozitiv. Salvează din când în când un fișier.</p>
       <div class="two"><button class="btn alt" data-act="export">Exportă</button><label class="btn alt file">Importă<input type="file" id="imp" accept="application/json,.json"></label></div></section>
     <p class="small dim">Date despre produse: Open Food Facts (ODbL). Pot conține greșeli; eticheta are prioritate.</p></div>`;
 }
 function readProfile() {
-  const d = new FormData($('#pf')), n = k => C.num(d.get(k));
+  const d = new FormData($('#pf')), n = k => C.num(d.get(k)), mode = d.get('mode'), manual = String(d.get('manual')).trim();
   const p = { sex: d.get('sex'), birth: d.get('birth'), height: n('height'), weight: n('weight'), activity: Number(d.get('activity')), rate: Number(d.get('rate')),
-    split: { p: n('sp'), c: n('sc'), f: n('sf') }, manualKcal: String(d.get('manual')).trim() ? n('manual') : null };
-  let err = '';
-  if (!p.sex) err = 'Alege sexul: formula îl folosește.';
-  else if (!p.birth || C.ageOn(p.birth, C.dayKey()) < 10 || C.ageOn(p.birth, C.dayKey()) > 110) err = 'Verifică data nașterii.';
-  else if (!(p.height >= 100 && p.height <= 250)) err = 'Înălțimea trebuie să fie între 100 și 250 cm.';
-  else if (!(p.weight >= 25 && p.weight <= 350)) err = 'Greutatea trebuie să fie între 25 și 350 kg.';
-  else if (Object.values(p.split).some(x => x === null) || Math.abs(p.split.p + p.split.c + p.split.f - 100) > 0.01) err = 'Procentele de macronutrienți trebuie să dea 100.';
-  else if (String(d.get('manual')).trim() && !(p.manualKcal >= 500 && p.manualKcal <= 10000)) err = 'Ținta proprie trebuie să fie între 500 și 10.000 kcal.';
-  return { p, err };
+    mode, grams: { p: n('gp'), c: n('gc'), f: n('gf') }, split: profile?.split || C.SPLIT, manualKcal: manual ? n('manual') : null };
+  const g = Object.values(p.grams), full = g.every(x => x !== null);
+  let body = '', err = '';
+  if (!p.sex) body = 'Alege sexul: formula îl folosește.';
+  else if (!p.birth || C.ageOn(p.birth, C.dayKey()) < 10 || C.ageOn(p.birth, C.dayKey()) > 110) body = 'Verifică data nașterii.';
+  else if (!(p.height >= 100 && p.height <= 250)) body = 'Înălțimea trebuie să fie între 100 și 250 cm.';
+  else if (!(p.weight >= 25 && p.weight <= 350)) body = 'Greutatea trebuie să fie între 25 și 350 kg.';
+  if (mode === 'grams') {
+    if (!full) err = 'Scrie gramele pentru proteine, carbohidrați și grăsimi.';
+    else if (C.kcalOf(p.grams) < 500 || C.kcalOf(p.grams) > 10000) err = `Gramele dau ${fmt(C.kcalOf(p.grams))} kcal. Ținta trebuie să fie între 500 și 10.000.`;
+  } else if (manual && !(p.manualKcal >= 500 && p.manualKcal <= 10000)) err = 'Ținta de calorii trebuie să fie între 500 și 10.000 kcal.';
+  if (!full) p.grams = null;
+  return { p, body, err: body || err, target: err };
 }
 function showCalc() {
-  const { p, err } = readProfile(), el = $('#calc');
-  if (err) { el.innerHTML = `<p class="small dim">${err}</p>`; return; }
-  const t = C.computeTarget(p);
-  el.innerHTML = `<p class="big">${fmt(t.kcal)} kcal</p><p class="small dim">pe zi · P ${t.p} g · C ${t.c} g · G ${t.f} g<br>Consum estimat ${fmt(t.tdee)} kcal, din care ${fmt(t.bmr)} în repaus.</p>
-    ${t.low ? '<p class="small bad">Ținta e foarte mică. Alege un ritm mai lent sau vorbește cu un medic.</p>' : ''}
-    ${t.age < 18 ? '<p class="small bad">Formula este pentru adulți, deci sub 18 ani ținta automată rămâne la menținere.</p>' : ''}`;
+  const { p, body, target } = readProfile(), el = $('#calc'), grams = p.mode === 'grams';
+  $('#gbox').hidden = !grams; $('#mbox').hidden = grams;
+  const t = body || (target && !grams) ? null : C.computeTarget(p.grams ? p : { ...p, mode: 'auto', manualKcal: null });
+  const kcal = grams ? (p.grams ? C.kcalOf(p.grams) : null) : t?.kcal;
+  const a = t?.advice, same = a && p.grams && ['p', 'c', 'f'].every(k => p.grams[k] === a[k]);
+  const pace = t && Math.abs(t.weekly) >= 0.05 ? `, adică aproximativ ${t.weekly < 0 ? 'minus' : 'plus'} ${fmt(Math.abs(t.weekly), 1)} kg pe săptămână` : ', deci te menții';
+  el.innerHTML = `${kcal != null ? `<div><p class="big">${fmt(kcal)} kcal</p><p class="small dim">${grams ? 'pe zi, calculate din gramele tale' : `pe zi · P ${t.p} g · C ${t.c} g · G ${t.f} g`}</p></div>` : ''}
+    ${body || target ? `<p class="small dim">${body || target}</p>` : `<p class="small dim">Consum estimat ${fmt(t.tdee)} kcal${pace}.</p>`}
+    ${t && kcal != null && t.low ? '<p class="small bad">Ținta e foarte mică. Alege una mai mare sau vorbește cu un medic.</p>' : ''}
+    ${t && t.age < 18 ? '<p class="small bad">Formula este pentru adulți. Sub 18 ani, recomandarea rămâne la menținere.</p>' : ''}
+    ${grams && a && !same ? `<button type="button" class="btn alt" data-act="advice" data-p="${a.p}" data-c="${a.c}" data-f="${a.f}">Folosește recomandarea: P ${a.p} · C ${a.c} · G ${a.f}</button>` : ''}`;
 }
 function render() {
   view.innerHTML = { day: dayView, history: historyView, profile: profileView }[S.tab]();
@@ -317,6 +329,7 @@ const base = {
   next: () => { if (S.date < C.dayKey()) { S.date = C.shiftDay(S.date, 1); render(); } },
   goto: b => { S.tab = 'day'; S.date = b.dataset.date; render(); scrollTo(0, 0); },
   more: () => { S.limit += 30; render(); },
+  advice: b => { const f = $('#pf').elements; f.gp.value = b.dataset.p; f.gc.value = b.dataset.c; f.gf.value = b.dataset.f; showCalc(); },
   scan: () => scanSheet(ctx()),
   add: b => addSheet(ctx(Number(b.dataset.meal))),
   entry: b => { const e = entries.find(x => x.id === b.dataset.id); if (e) portionSheet({ ...e, serving: foods.get(e.foodId)?.serving }, { date: e.date, meal: e.meal }, e); },
