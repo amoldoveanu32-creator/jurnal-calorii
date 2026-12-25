@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; connect-src 'self' https://world.openfoodfacts.org https://search.openfoodfacts.org https://cdn.jsdelivr.net https://fastly.jsdelivr.net; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Jurnal de calorii</title>
+<meta name="theme-color" content="#f3f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121815" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/barcode-detector@3.2.6/dist/iife/ponyfill.js" integrity="sha384-SC+eeXw6D/wcY+7WXZ/FOrAewXC8KjstorLGl/wE/i/pnh5n3WzfaIuDyOHylAof" crossorigin="anonymous"></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main id="view"></main>
+<nav aria-label="Principal">
+  <button data-tab="day">Jurnal</button>
+  <button data-tab="history">Istoric</button>
+  <button data-tab="profile">Profil</button>
+  <button class="scan" data-act="scan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v14M7.5 5v14M10 5v14M14 5v14M16.5 5v14M20 5v14"/></svg>Scanează</button>
+</nav>
+<dialog id="sheet"></dialog>
+<div id="toast" role="status"></div>
+</body>
+</html>
