@@ -68,9 +68,11 @@ function dayView() {
         <button class="link" data-act="add" data-meal="${i}" aria-label="Adaugă la ${name}">Adaugă</button></div>${m.map(entryRow).join('')}</section>`;
     }).join('')}`;
 }
+const QUICK = 'Adăugare rapidă';
+const amount = e => e.quick ? '' : fmt(e.grams, 1) + ' g';
 function entryRow(e) {
   const n = C.nutrition(e.per100, e.grams);
-  return `<button class="item" data-act="entry" data-id="${esc(e.id)}"><span>${esc(e.name)}<small>${fmt(e.grams, 1)} g${e.brand ? ' · ' + esc(e.brand) : ''} · P ${fmt(n.p)} C ${fmt(n.c)} G ${fmt(n.f)}</small></span><b>${fmt(n.kcal)}</b></button>`;
+  return `<button class="item" data-act="entry" data-id="${esc(e.id)}"><span>${esc(e.name)}<small>${[amount(e), esc(e.brand), `P ${fmt(n.p)} C ${fmt(n.c)} G ${fmt(n.f)}`].filter(Boolean).join(' · ')}</small></span><b>${fmt(n.kcal)}</b></button>`;
 }
 const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -80,7 +82,7 @@ function historyBody() {
     const hits = entries.filter(e => plain(e.name + ' ' + e.brand).includes(q)).sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
     if (!hits.length) return `<p class="dim">Nu ai înregistrat nimic cu acest nume.</p>`;
     return `<p class="dim small">${hits.length === 1 ? 'O înregistrare' : fmt(hits.length) + ' înregistrări'}${hits.length > 100 ? ', cele mai noi 100' : ''}</p><div class="panel list">${hits.slice(0, 100).map(e =>
-      `<button class="item" data-act="goto" data-date="${e.date}"><span>${esc(e.name)}<small>${esc(dayName(e.date))} · ${C.MEALS[e.meal]} · ${fmt(e.grams, 1)} g</small></span><b>${fmt(C.nutrition(e.per100, e.grams).kcal)}</b></button>`).join('')}</div>`;
+      `<button class="item" data-act="goto" data-date="${e.date}"><span>${esc(e.name)}<small>${esc(dayName(e.date))} · ${C.MEALS[e.meal]}${e.quick ? '' : ' · ' + amount(e)}</small></span><b>${fmt(C.nutrition(e.per100, e.grams).kcal)}</b></button>`).join('')}</div>`;
   }
   const days = [...new Set(entries.map(e => e.date))].sort().reverse();
   if (!days.length) return `<p class="dim">Zilele apar aici după ce adaugi primul aliment.</p>`;
@@ -178,9 +180,10 @@ function addSheet(c) {
   const recent = [...foods.values()].sort((a, b) => (b.used || 0) - (a.used || 0));
   const tk = openSheet(`${head('Adaugă la ' + C.MEALS[c.meal].toLowerCase())}
     <button class="btn" data-act="scanHere">Scanează codul de bare</button>
+    <button class="btn alt" data-act="quick">Adăugare rapidă: doar macronutrienții</button>
     <form id="sf" class="stack"><input type="search" id="fq" placeholder="Caută un aliment" aria-label="Caută un aliment" autocomplete="off"></form>
     <div id="res" class="list"></div><button class="btn alt" data-act="new">Aliment nou, cu valorile tale</button>`, {
-    scanHere: () => scanSheet(c), new: () => foodForm({ name: $('#fq').value.trim() }, c),
+    scanHere: () => scanSheet(c), quick: () => quickSheet(c), new: () => foodForm({ name: $('#fq').value.trim() }, c),
     pick: b => portionSheet(foods.get(b.dataset.id) || found.get(b.dataset.id), c), online: () => online(),
   });
   const local = () => {
@@ -293,11 +296,7 @@ function portionSheet(f, c, entry) {
     ${entry ? '<button class="link bad" data-act="remove">Șterge din jurnal</button>' : '<button class="link" data-act="fix">Corectează valorile</button>'}`, {
     chip: b => { $('#gr').value = val(b.dataset.g); show(); },
     fix: () => foodForm(f, c),
-    remove: async () => {
-      try { await db.del('entries', entry.id); } catch { return toast('Nu am putut șterge.'); }
-      entries = entries.filter(e => e.id !== entry.id); closeSheet(); render();
-      toast('Șters din jurnal.', 'Anulează', async () => { await db.put('entries', entry); entries.push(entry); render(); });
-    },
+    remove: () => removeEntry(entry),
   });
   const show = () => {
     const g = C.num($('#gr').value), ok = g > 0 && g <= 5000, n = C.nutrition(f.per100, ok ? g : 0);
@@ -323,6 +322,48 @@ function portionSheet(f, c, entry) {
   };
 }
 
+async function removeEntry(entry) {
+  try { await db.del('entries', entry.id); } catch { return toast('Nu am putut șterge.'); }
+  entries = entries.filter(e => e.id !== entry.id); closeSheet(); render();
+  toast('Șters din jurnal.', 'Anulează', async () => { await db.put('entries', entry); entries.push(entry); render(); });
+}
+// Fără aliment: doar macronutrienții mâncați, caloriile rezultă. Se păstrează ca „100 g” cu exact aceste valori.
+function quickSheet(c, entry) {
+  const x = entry?.per100 || {}, name = entry && entry.name !== QUICK ? entry.name : '';
+  openSheet(`${head(QUICK)}<p class="dim small">Scrie câte grame ai mâncat din fiecare. Ce lași gol se socotește 0.</p>
+    <form id="qf" class="stack" novalidate><div class="three"><label>Carbo. (g)<input name="c" inputmode="decimal" autocomplete="off" value="${val(x.c)}"></label>
+      <label>Grăsimi (g)<input name="f" inputmode="decimal" autocomplete="off" value="${val(x.f)}"></label>
+      <label>Proteine (g)<input name="p" inputmode="decimal" autocomplete="off" value="${val(x.p)}"></label></div>
+    <div aria-live="polite"><p class="big" id="qk"></p><p id="qe" class="bad small"></p></div>
+    <label>Masă<select name="meal">${opts(C.MEALS.map((m, i) => [i, m]), c.meal)}</select></label>
+    <label>Nume (opțional)<input name="name" maxlength="80" autocomplete="off" placeholder="de exemplu: prânz la restaurant" value="${esc(name)}"></label>
+    <button class="btn" id="qo">${entry ? 'Salvează' : 'Adaugă în jurnal'}${!entry && c.date !== C.dayKey() ? ' · ' + esc(dayName(c.date)) : ''}</button></form>
+    ${entry ? '<button class="link bad" data-act="remove">Șterge din jurnal</button>' : ''}`, { remove: () => removeEntry(entry) });
+  const form = $('#qf').elements;
+  const show = () => {
+    const g = {}; let bad = false;
+    for (const k of ['p', 'c', 'f']) { const t = form[k].value.trim(); g[k] = t ? C.num(t) : 0; if (g[k] === null || g[k] > 1000) bad = true; }
+    g.kcal = bad ? 0 : C.kcalOf(g);
+    $('#qk').textContent = fmt(g.kcal) + ' kcal';
+    $('#qe').textContent = bad ? 'Folosește numere între 0 și 1000.' : '';
+    $('#qo').disabled = bad || !g.kcal;
+    return bad || !g.kcal ? null : g;
+  };
+  $('#qf').oninput = show; show();
+  if (!entry) form.c.focus();
+  let busy = false;
+  $('#qf').onsubmit = async ev => {
+    ev.preventDefault();
+    const per100 = show(); if (!per100 || busy) return; busy = true;
+    const meal = Number(form.meal.value), rest = { meal, per100, name: form.name.value.trim() || QUICK };
+    const e = entry ? { ...entry, ...rest } : { id: uid(), ts: Date.now(), date: c.date, foodId: null, brand: '', grams: 100, quick: true, ...rest };
+    try { await db.put('entries', e); } catch { busy = false; return toast('Nu am putut salva pe dispozitiv.'); }
+    entries = entries.filter(x => x.id !== e.id).concat(e);
+    if (!entry) { S.tab = 'day'; S.date = c.date; }
+    closeSheet(); render(); toast(entry ? 'Salvat.' : `Adăugat la ${C.MEALS[meal].toLowerCase()}.`);
+  };
+}
+
 /* ---------- Evenimente ---------- */
 const base = {
   prev: () => { S.date = C.shiftDay(S.date, -1); render(); },
@@ -332,7 +373,7 @@ const base = {
   advice: b => { const f = $('#pf').elements; f.gp.value = b.dataset.p; f.gc.value = b.dataset.c; f.gf.value = b.dataset.f; showCalc(); },
   scan: () => scanSheet(ctx()),
   add: b => addSheet(ctx(Number(b.dataset.meal))),
-  entry: b => { const e = entries.find(x => x.id === b.dataset.id); if (e) portionSheet({ ...e, serving: foods.get(e.foodId)?.serving }, { date: e.date, meal: e.meal }, e); },
+  entry: b => { const e = entries.find(x => x.id === b.dataset.id); if (e?.quick) quickSheet({ date: e.date, meal: e.meal }, e); else if (e) portionSheet({ ...e, serving: foods.get(e.foodId)?.serving }, { date: e.date, meal: e.meal }, e); },
   close: closeSheet,
   export: async () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(await db.dump())], { type: 'application/json' }));
