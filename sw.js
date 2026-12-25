@@ -1,5 +1,5 @@
 // Aplicația pornește și fără internet. Rețeaua are prioritate, copia locală e rezerva.
-const CACHE = 'jurnal-v5';
+const CACHE = 'jurnal-v6';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'calc.js', 'db.js', 'off.js', 'scanner.js', 'manifest.webmanifest', 'icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
