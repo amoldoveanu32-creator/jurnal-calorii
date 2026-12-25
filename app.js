@@ -131,6 +131,7 @@ function profileView() {
     <label id="mbox">Altă țintă de calorii (opțional)<input name="manual" inputmode="numeric" placeholder="calculată automat" value="${val(p.manualKcal)}"></label>
     <div id="calc" class="stack" aria-live="polite"></div>
     <button class="btn">Salvează profilul</button></form>
+    <section class="panel stack"><h2>Alimentele mele</h2><p class="small dim">Adaugă dintr-odată mai multe alimente, dintr-o listă.</p><button class="btn alt" data-act="list">Lipește o listă</button></section>
     <section class="panel stack"><h2>Copie de siguranță</h2><p class="small dim">Jurnalul există doar pe acest dispozitiv. Salvează din când în când un fișier.</p>
       <div class="two"><button class="btn alt" data-act="export">Exportă</button><label class="btn alt file">Importă<input type="file" id="imp" accept="application/json,.json"></label></div></section>
     <p class="small dim">Date despre produse: Open Food Facts (ODbL). Pot conține greșeli; eticheta are prioritate.</p></div>`;
@@ -297,6 +298,44 @@ function foodForm(f, c, note) {
   };
 }
 
+/* Listă de alimente lipită ca text. Doar adaugă: jurnalul și alimentele existente rămân neatinse. */
+const LINE = 'Nume; Marcă; grame; kcal; carbohidrați; grăsimi; proteine';
+function parseFoods(text) {
+  const key = f => plain(f.name + '|' + f.brand), seen = new Set([...foods.values()].map(key)), out = { fresh: [], known: 0, bad: [] };
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim() || plain(line.trim()).startsWith('nume;')) return;
+    const p = line.split(';').map(s => s.trim()), n = p.slice(2).map(C.num);
+    const [g, kcal, c, f, pr] = n, k = 100 / g;
+    const per100 = { kcal: kcal * k, p: pr * k, c: c * k, f: f * k };
+    if (p.length !== 7 || !p[0] || n.includes(null) || !(g > 0 && g <= 5000) || per100.kcal > 950 || per100.p + per100.c + per100.f > 105) return out.bad.push(i + 1);
+    const food = { id: 'my:' + uid(), source: 'mine', name: p[0], brand: p[1], per100, serving: g };
+    if (seen.has(key(food))) return out.known++;
+    seen.add(key(food)); out.fresh.push(food);
+  });
+  return out;
+}
+function listSheet() {
+  openSheet(`${head('Adaugă mai multe alimente')}<p class="dim small">Lipește lista, câte un aliment pe rând, cu valorile unei porții: ${LINE}. Jurnalul nu se schimbă.</p>
+    <form id="lf" class="stack"><textarea id="lt" rows="7" aria-label="Lista de alimente" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Iaurt; Marca mea; 150; 95; 6; 5; 7"></textarea>
+    <p id="li" class="small" aria-live="polite"></p><button class="btn" id="lo" disabled>Adaugă</button></form>`);
+  let r;
+  $('#lt').oninput = () => {
+    r = parseFoods($('#lt').value);
+    const n = r.fresh.length, msg = [];
+    if (n) msg.push(n === 1 ? 'Un aliment nou.' : `${n} alimente noi.`);
+    if (r.known) msg.push(`${r.known} deja în aplicație, ${r.known === 1 ? 'rămâne neschimbat' : 'rămân neschimbate'}.`);
+    if (r.bad.length) msg.push(`Verifică ${r.bad.length === 1 ? 'rândul' : 'rândurile'} ${r.bad.join(', ')}.`);
+    $('#li').textContent = msg.join(' '); $('#li').classList.toggle('bad', r.bad.length > 0);
+    $('#lo').disabled = !n || r.bad.length > 0;
+  };
+  $('#lf').onsubmit = async ev => {
+    ev.preventDefault();
+    const add = r?.fresh || []; if (!add.length || r.bad.length) return; r = null;
+    try { await db.putAll('foods', add); } catch { return toast('Nu am putut salva pe dispozitiv.'); }
+    add.forEach(f => foods.set(f.id, f)); closeSheet(); toast(add.length === 1 ? 'Aliment adăugat.' : `${add.length} alimente adăugate.`);
+  };
+}
+
 function portionSheet(f, c, entry) {
   if (!f) return;
   const start = entry?.grams ?? f.lastGrams ?? f.serving ?? 100;
@@ -456,6 +495,7 @@ const base = {
   add: b => addSheet(ctx(Number(b.dataset.meal))),
   entry: b => { const e = entries.find(x => x.id === b.dataset.id); if (e?.quick) quickSheet({ date: e.date, meal: e.meal }, e); else if (e) portionSheet({ ...e, serving: foods.get(e.foodId)?.serving }, { date: e.date, meal: e.meal }, e); },
   close: closeSheet,
+  list: () => listSheet(),
   export: async () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(await db.dump())], { type: 'application/json' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: `shredz-${C.dayKey()}.json` });
