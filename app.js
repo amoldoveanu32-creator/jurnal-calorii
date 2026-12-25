@@ -362,7 +362,10 @@ document.addEventListener('visibilitychange', () => {
 try {
   await db.open(); await load(); render();
   navigator.storage?.persist?.();
-  if ('serviceWorker' in navigator) { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; }
+  if ('serviceWorker' in navigator) {
+    try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; }
+    catch (e) { console.warn('Fără mod offline:', e.message); } // aplicația merge și așa, cu internet
+  }
   scanner.warmUp();
 } catch (e) {
   console.error(e);
